@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Healing Agent — AI Code Repair</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Space+Mono:wght@400;700&family=Inter:wght@300;400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <canvas id="bgCanvas"></canvas>
+  <div class="bg-aurora"></div>
+  <div class="bg-noise"></div>
+  <div class="bg-spotlight" id="bgSpotlight"></div>
+  <div class="lens-flares" aria-hidden="true">
+    <span class="lf lf-a"></span>
+    <span class="lf lf-b"></span>
+    <span class="lf lf-c"></span>
+  </div>
+  <div class="scanlines"></div>
+  <div class="vignette"></div>
+  <div class="cursor-cinematic" id="cursorCinematic" aria-hidden="true">
+    <span class="cc-core"></span>
+    <span class="cc-ring"></span>
+    <span class="cc-tail"></span>
+  </div>
+  <div class="cinema-matte cinema-top"></div>
+  <div class="cinema-matte cinema-bottom"></div>
+
+  <div class="intro-cinematic" id="introCinematic" aria-hidden="true">
+    <div class="intro-glow"></div>
+    <div class="intro-content">
+      <div class="intro-kicker">HEALING AGENT PROTOCOL</div>
+      <div class="intro-title">AUTONOMOUS REPAIR SEQUENCE</div>
+      <div class="intro-sub">Cinematic Control Layer Initializing</div>
+      <div class="intro-time" id="introTimecode">00:00:00:00</div>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-core"></div>
+      <span>HEALING<strong> AGENT</strong></span>
+    </div>
+    <nav>
+      <a href="#">Protocol</a>
+      <a href="#">Vision</a>
+      <a href="#">Deploy</a>
+      <button id="themeToggle" class="theme-toggle" type="button" aria-label="Toggle theme">LIGHT</button>
+      <div class="live-badge">● LIVE</div>
+    </nav>
+  </header>
+
+  <!-- LANDING VIEW -->
+  <div id="landingView" class="view">
+    <div class="landing-left">
+      <div class="badge-pill">AI-POWERED CODE REPAIR v2.0</div>
+      <h1 class="hero-title">
+        <span class="ht-line1">Autonomous</span>
+        <span class="ht-line2">Healing <em>Agent</em></span>
+      </h1>
+      <p class="hero-sub">Drop a GitHub URL. Watch your code get scanned,<br>fixed, and pushed — automatically.</p>
+
+      <div class="input-zone" id="inputShell">
+        <div class="iz-glow"></div>
+        <div class="iz-inner">
+          <svg class="iz-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>
+          </svg>
+          <input id="repoInput" placeholder="https://github.com/username/repository" autocomplete="off" />
+          <button id="analyzeBtn" class="analyze-btn">
+            <span class="ab-text">ANALYZE</span>
+            <span class="ab-arrow">→</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="feature-row">
+        <div class="feat"><span class="feat-dot"></span>Auto Clone</div>
+        <div class="feat"><span class="feat-dot"></span>AI Fix</div>
+        <div class="feat"><span class="feat-dot"></span>Live Push</div>
+      </div>
+
+      <div class="robot-mood-panel" id="landingRobotPanel" aria-live="polite">
+        <span class="rmp-title">ROBOT MOOD</span>
+        <span class="rmp-mood" id="landingRobotMood">IDLE</span>
+        <span class="rmp-line" id="landingRobotLine">Awaiting your command.</span>
+      </div>
+
+      <div class="robot-telemetry" id="robotTelemetry" aria-live="polite">
+        <div class="rt-head">
+          <span class="rt-dot"></span>
+          <span class="rt-title">Robot JSON Telemetry</span>
+          <span class="rt-state" id="robotMetaState">Loading...</span>
+        </div>
+        <div class="rt-grid">
+          <div class="rt-cell"><span class="k">Version</span><span class="v" data-robot-meta="version">--</span></div>
+          <div class="rt-cell"><span class="k">FPS</span><span class="v" data-robot-meta="fps">--</span></div>
+          <div class="rt-cell"><span class="k">Frames</span><span class="v" data-robot-meta="frames">--</span></div>
+          <div class="rt-cell"><span class="k">Canvas</span><span class="v" data-robot-meta="size">--</span></div>
+          <div class="rt-cell"><span class="k">Layers</span><span class="v" data-robot-meta="layers">--</span></div>
+          <div class="rt-cell"><span class="k">Duration</span><span class="v" data-robot-meta="duration">--</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="landing-right">
+      <div class="holo-panel hp-left">
+        <div class="hp-header"><span class="hp-dot"></span>scanner.py</div>
+        <div class="hp-code" id="hpCodeLeft"></div>
+        <div class="hp-scanline"></div>
+      </div>
+      <div class="holo-panel hp-right">
+        <div class="hp-header"><span class="hp-dot ok"></span>output.log</div>
+        <div class="hp-code" id="hpCodeRight"></div>
+        <div class="hp-scanline"></div>
+      </div>
+
+      <div class="ground-rings" id="groundRings">
+        <div class="gr gr3"></div>
+        <div class="gr gr2"></div>
+        <div class="gr gr1"></div>
+        <div class="gr-core"></div>
+      </div>
+
+      <div class="robot-wrap" id="robotWrap">
+        <svg id="robotSvg" class="robot-svg" viewBox="0 0 240 400" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="gM1" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#2c4a7a"/><stop offset="40%" stop-color="#3a618f"/><stop offset="100%" stop-color="#162338"/>
+            </linearGradient>
+            <linearGradient id="gM2" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#4a7aaf"/><stop offset="55%" stop-color="#2a4a78"/><stop offset="100%" stop-color="#0e1e32"/>
+            </linearGradient>
+            <linearGradient id="gDP" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#0e1a2e"/><stop offset="100%" stop-color="#060c18"/>
+            </linearGradient>
+            <linearGradient id="gVisor" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#061a3a"/><stop offset="50%" stop-color="#010d20"/><stop offset="100%" stop-color="#08203e"/>
+            </linearGradient>
+            <linearGradient id="gHead" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#2a4a78"/><stop offset="100%" stop-color="#132030"/>
+            </linearGradient>
+            <linearGradient id="gTorso" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#1e3a61"/><stop offset="100%" stop-color="#0d1e38"/>
+            </linearGradient>
+            <radialGradient id="gCore" cx="30%" cy="30%">
+              <stop offset="0%" stop-color="#ffffff"/><stop offset="30%" stop-color="#00e5ff"/>
+              <stop offset="70%" stop-color="#0060cc"/><stop offset="100%" stop-color="#001a40"/>
+            </radialGradient>
+            <radialGradient id="gShadow" cx="50%" cy="50%">
+              <stop offset="0%" stop-color="#0090ff" stop-opacity="0.6"/><stop offset="100%" stop-color="#0090ff" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="gScanLine" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#00d4ff" stop-opacity="0"/>
+              <stop offset="50%" stop-color="#00d4ff" stop-opacity="0.9"/>
+              <stop offset="100%" stop-color="#00d4ff" stop-opacity="0"/>
+            </linearGradient>
+            <filter id="fGlow"><feGaussianBlur in="SourceGraphic" stdDeviation="3.5" result="b"/><feComposite in="SourceGraphic" in2="b" operator="over"/></filter>
+            <filter id="fEye"><feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="b"/><feComposite in="SourceGraphic" in2="b" operator="over"/></filter>
+          </defs>
+
+          <ellipse cx="120" cy="392" rx="68" ry="10" fill="url(#gShadow)" class="r-shadow"/>
+
+          <!-- LEGS -->
+          <path d="M82,300 L82,356 Q82,366 92,366 L110,366 Q120,366 120,356 L120,300 Z" fill="url(#gM1)"/>
+          <ellipse cx="101" cy="316" rx="16" ry="10" fill="url(#gM2)"/>
+          <path d="M78,358 Q76,372 94,372 L112,372 Q124,370 126,362 L120,356 Z" fill="url(#gM2)"/>
+          <path d="M120,300 L120,356 Q120,366 130,366 L148,366 Q158,366 158,356 L158,300 Z" fill="url(#gM1)"/>
+          <ellipse cx="139" cy="316" rx="16" ry="10" fill="url(#gM2)"/>
+          <path d="M114,356 Q116,370 128,372 L146,372 Q162,370 164,362 L158,356 Z" fill="url(#gM2)"/>
+
+          <!-- WAIST -->
+          <path d="M74,268 Q74,256 84,254 L156,254 Q166,254 166,268 L166,292 Q166,302 156,302 L84,302 Q74,302 74,292 Z" fill="url(#gM1)"/>
+          <rect x="86" y="264" width="68" height="16" rx="5" fill="url(#gDP)"/>
+          <line x1="92" y1="272" x2="148" y2="272" stroke="rgba(0,180,255,0.4)" stroke-width="1"/>
+          <rect x="92" y="268" width="12" height="8" rx="2" fill="rgba(0,160,255,0.35)"/>
+          <rect x="136" y="268" width="12" height="8" rx="2" fill="rgba(0,160,255,0.35)"/>
+
+          <!-- TORSO -->
+          <path d="M58,148 Q54,142 58,134 L66,126 Q68,122 78,120 L162,120 Q172,120 174,126 L182,134 Q186,142 182,148 L182,250 Q182,262 170,264 L70,264 Q58,262 58,252 Z" fill="url(#gTorso)"/>
+          <path d="M64,134 L176,134 L180,140 L180,250 Q180,258 172,260 L68,260 Q60,258 60,250 L60,140 Z" fill="url(#gDP)" opacity="0.65"/>
+
+          <!-- Shoulders -->
+          <ellipse cx="52" cy="152" rx="26" ry="18" fill="url(#gM2)"/><ellipse cx="52" cy="152" rx="18" ry="12" fill="url(#gDP)"/>
+          <ellipse cx="188" cy="152" rx="26" ry="18" fill="url(#gM2)"/><ellipse cx="188" cy="152" rx="18" ry="12" fill="url(#gDP)"/>
+
+          <!-- LEFT ARM -->
+          <rect x="28" y="155" width="40" height="62" rx="10" fill="url(#gM1)"/>
+          <ellipse cx="48" cy="202" rx="20" ry="12" fill="url(#gM2)"/>
+          <rect x="32" y="208" width="32" height="48" rx="9" fill="url(#gM1)"/>
+          <path d="M28,252 Q26,252 26,260 L26,268 Q26,276 36,278 L60,278 Q70,278 72,270 L72,260 Q72,252 68,252 Z" fill="url(#gM2)"/>
+          <rect x="32" y="257" width="4" height="14" rx="2" fill="rgba(0,180,255,0.5)"/>
+          <rect x="38" y="255" width="4" height="18" rx="2" fill="rgba(0,180,255,0.4)"/>
+          <rect x="44" y="258" width="4" height="12" rx="2" fill="rgba(0,180,255,0.5)"/>
+
+          <!-- RIGHT ARM -->
+          <rect x="172" y="155" width="40" height="62" rx="10" fill="url(#gM1)"/>
+          <ellipse cx="192" cy="202" rx="20" ry="12" fill="url(#gM2)"/>
+          <rect x="176" y="208" width="32" height="48" rx="9" fill="url(#gM1)"/>
+          <path d="M168,252 Q168,252 168,260 L168,268 Q168,278 178,278 L202,278 Q212,278 214,270 L214,260 Q214,252 210,252 Z" fill="url(#gM2)"/>
+          <rect x="164" y="257" width="4" height="14" rx="2" fill="rgba(0,180,255,0.5)"/>
+          <rect x="170" y="255" width="4" height="18" rx="2" fill="rgba(0,180,255,0.4)"/>
+          <rect x="176" y="258" width="4" height="12" rx="2" fill="rgba(0,180,255,0.5)"/>
+
+          <!-- CHEST CORE -->
+          <circle cx="120" cy="196" r="30" fill="rgba(0,50,110,0.4)" stroke="rgba(0,160,255,0.25)" stroke-width="1"/>
+          <circle cx="120" cy="196" r="20" fill="url(#gCore)" class="r-core"/>
+          <circle cx="120" cy="196" r="24" fill="none" stroke="#00d4ff" stroke-width="2" opacity="0.75" class="r-core-ring"/>
+          <circle cx="120" cy="196" r="29" fill="none" stroke="#00eeff" stroke-width="1" class="r-core-pulse" opacity="0"/>
+          <line x1="120" y1="172" x2="120" y2="178" stroke="#00d4ff" stroke-width="2"/>
+          <line x1="120" y1="214" x2="120" y2="220" stroke="#00d4ff" stroke-width="2"/>
+          <line x1="96" y1="196" x2="102" y2="196" stroke="#00d4ff" stroke-width="2"/>
+          <line x1="138" y1="196" x2="144" y2="196" stroke="#00d4ff" stroke-width="2"/>
+
+          <!-- Torso details -->
+          <rect x="68" y="134" width="26" height="14" rx="3" fill="rgba(0,30,70,0.9)"/>
+          <rect x="72" y="138" width="18" height="6" rx="2" fill="#00d4ff" opacity="0.35"/>
+          <rect x="146" y="134" width="26" height="14" rx="3" fill="rgba(0,30,70,0.9)"/>
+          <rect x="150" y="138" width="18" height="6" rx="2" fill="#00d4ff" opacity="0.35"/>
+          <line x1="64" y1="238" x2="176" y2="238" stroke="rgba(0,180,255,0.22)" stroke-width="1"/>
+          <rect x="62" y="158" width="5" height="30" rx="2.5" fill="rgba(0,120,220,0.35)"/>
+          <rect x="173" y="158" width="5" height="30" rx="2.5" fill="rgba(0,120,220,0.35)"/>
+
+          <!-- NECK -->
+          <rect x="100" y="106" width="40" height="18" rx="6" fill="url(#gM2)"/>
+          <rect x="104" y="110" width="32" height="10" rx="4" fill="url(#gDP)"/>
+
+          <!-- HEAD -->
+          <path d="M62,54 Q62,42 74,40 L166,40 Q178,40 178,54 L178,108 Q178,122 166,124 L74,124 Q62,122 62,108 Z" fill="url(#gHead)"/>
+          <path d="M66,56 Q66,46 76,44 L164,44 Q174,44 174,56 L174,106 Q174,118 164,120 L76,120 Q66,118 66,106 Z" fill="url(#gDP)" opacity="0.75"/>
+
+          <!-- Ear panels -->
+          <rect x="56" y="58" width="10" height="44" rx="4" fill="url(#gM2)"/>
+          <rect x="174" y="58" width="10" height="44" rx="4" fill="url(#gM2)"/>
+          <rect x="58" y="68" width="6" height="5" rx="1.5" fill="#00d4ff" opacity="0.9" class="r-ear-led"/>
+          <rect x="176" y="68" width="6" height="5" rx="1.5" fill="#00d4ff" opacity="0.9" class="r-ear-led"/>
+          <rect x="58" y="78" width="6" height="5" rx="1.5" fill="#0080ff" opacity="0.6" class="r-ear-led"/>
+          <rect x="176" y="78" width="6" height="5" rx="1.5" fill="#0080ff" opacity="0.6" class="r-ear-led"/>
+
+          <!-- VISOR -->
+          <rect x="73" y="56" width="94" height="40" rx="9" fill="url(#gVisor)"/>
+          <rect x="73" y="56" width="94" height="40" rx="9" fill="none" stroke="#00aaff" stroke-width="1.8"/>
+          <line x1="120" y1="60" x2="120" y2="92" stroke="rgba(0,200,255,0.12)" stroke-width="0.8"/>
+
+          <!-- LEFT EYE -->
+          <ellipse cx="97" cy="76" rx="13" ry="11" fill="rgba(0,40,110,0.95)"/>
+          <ellipse cx="97" cy="76" rx="9" ry="8" fill="#003a90"/>
+          <ellipse cx="97" cy="76" rx="6.5" ry="6" fill="#00ccff" class="r-eye" filter="url(#fEye)"/>
+          <ellipse cx="97" cy="76" rx="3" ry="3" fill="white" opacity="0.95"/>
+          <ellipse cx="93" cy="72" rx="2" ry="1.5" fill="white" opacity="0.55"/>
+
+          <!-- RIGHT EYE -->
+          <ellipse cx="143" cy="76" rx="13" ry="11" fill="rgba(0,40,110,0.95)"/>
+          <ellipse cx="143" cy="76" rx="9" ry="8" fill="#003a90"/>
+          <ellipse cx="143" cy="76" rx="6.5" ry="6" fill="#00ccff" class="r-eye" filter="url(#fEye)"/>
+          <ellipse cx="143" cy="76" rx="3" ry="3" fill="white" opacity="0.95"/>
+          <ellipse cx="139" cy="72" rx="2" ry="1.5" fill="white" opacity="0.55"/>
+
+          <!-- Visor scan line -->
+          <rect x="73" y="60" width="94" height="4" rx="2" fill="url(#gScanLine)" class="r-vscan"/>
+
+          <!-- MOUTH -->
+          <rect x="80" y="98" width="80" height="20" rx="5" fill="rgba(0,16,44,0.95)"/>
+          <rect x="80" y="98" width="80" height="20" rx="5" fill="none" stroke="rgba(0,140,255,0.35)" stroke-width="1"/>
+          <rect x="85" y="103" width="8" height="10" rx="2" fill="#00ccff" opacity="0.7" class="r-led"/>
+          <rect x="96" y="103" width="8" height="10" rx="2" fill="#00ccff" opacity="0.5" class="r-led"/>
+          <rect x="107" y="103" width="8" height="10" rx="2" fill="#00aaff" opacity="0.95" class="r-led"/>
+          <rect x="118" y="103" width="8" height="10" rx="2" fill="#00ccff" opacity="0.8" class="r-led"/>
+          <rect x="129" y="103" width="8" height="10" rx="2" fill="#00ccff" opacity="0.5" class="r-led"/>
+          <rect x="140" y="103" width="8" height="10" rx="2" fill="#00ccff" opacity="0.7" class="r-led"/>
+          <rect x="151" y="103" width="4" height="10" rx="2" fill="#0080ff" opacity="0.4" class="r-led"/>
+
+          <!-- ANTENNA -->
+          <rect x="116" y="20" width="8" height="22" rx="3" fill="url(#gM2)" class="r-antenna"/>
+          <circle cx="120" cy="16" r="9" fill="#00d4ff" class="r-antenna-tip" filter="url(#fGlow)"/>
+          <circle cx="120" cy="16" r="5" fill="white"/>
+          <rect x="78" y="42" width="22" height="6" rx="2" fill="rgba(0,70,150,0.55)"/>
+          <rect x="140" y="42" width="22" height="6" rx="2" fill="rgba(0,70,150,0.55)"/>
+        </svg>
+        <div class="robot-energy" id="robotEnergy"></div>
+      </div>
+    </div>
+  </div><!-- /landingView -->
+
+  <!-- ANALYSIS VIEW -->
+  <div id="analysisView" class="view" style="display:none">
+    <!-- header strip -->
+    <div class="av-header">
+      <div class="av-header-left">
+        <div class="av-logo">
+          <div class="av-logo-icon">N</div>
+          <div class="av-logo-text">
+            <span class="alt-brand">NEURAL CODEFLOW</span>
+            <span class="alt-version">v2.1 // AI ASSISTANT</span>
+            <div class="alt-status">
+              <span class="alt-dot"></span>
+              SYSTEM ACTIVE
+            </div>
+          </div>
+        </div>
+      </div>
+      
+      <div class="av-header-center">
+        <div class="av-repo-bar">
+          <span class="av-repo-label">GitHub Repository:</span>
+          <div class="av-repo-input-wrap">
+            <input type="text" id="avRepoInput" value="https://github.com/startup-tech/phoenix-core.git" readonly>
+            <div class="av-branch-selector">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3v12M18 3v12M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm12 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM6 15V9a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6"/></svg>
+              <span>main</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+            </div>
+          </div>
+          <button class="av-analyze-btn">Analyze</button>
+        </div>
+      </div>
+
+      <div class="av-header-right">
+        <div class="av-header-tools">
+          <button class="av-tool-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z"/></svg></button>
+          <button class="av-tool-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg></button>
+          <button class="av-tool-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"/></svg></button>
+          <button class="av-tool-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- main layout -->
+    <div class="av-layout-new">
+      <!-- left sidebar -->
+      <aside class="av-sidebar-left">
+        <div class="av-panel glass">
+          <div class="av-panel-hdr">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span>Projects</span>
+            <button class="panel-more">···</button>
+          </div>
+          <div class="av-panel-body">
+            <div class="project-item active">
+               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+               <span>phoenix-core</span>
+            </div>
+            <div class="project-item">
+               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m14.5 9-4.5 3 4.5 3"/></svg>
+               <span>synapse-ai</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="av-panel glass">
+          <div class="av-panel-hdr">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <span>AI Insights</span>
+            <button class="panel-more">···</button>
+          </div>
+          <div class="av-panel-body">
+            <p class="panel-text">Analyzes theoretical components and AI optimization starts data</p>
+          </div>
+        </div>
+
+        <div class="av-panel glass">
+          <div class="av-panel-hdr">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M16 12L12 8l-4 4"/></svg>
+            <span>Optimization</span>
+            <button class="panel-more">···</button>
+          </div>
+          <div class="av-panel-body">
+            <p class="panel-text">Analyze and project AI optimization to edit optimization.</p>
+          </div>
+        </div>
+
+        <div class="av-panel glass">
+          <div class="av-panel-hdr">
+            <span>Activity Feed</span>
+            <button class="panel-more">···</button>
+          </div>
+          <div class="activity-feed">
+            <div class="feed-item">
+              <div class="feed-icon clock"></div>
+              <div class="feed-content">
+                <p>Activate phoenix-core remote!</p>
+                <span>7 minutes ago</span>
+              </div>
+            </div>
+            <div class="feed-item">
+              <div class="feed-icon user"></div>
+              <div class="feed-content">
+                <p>Improve channel brunch</p>
+                <span>3 minutes ago</span>
+              </div>
+            </div>
+            <div class="feed-item">
+              <div class="feed-icon bot"></div>
+              <div class="feed-content">
+                <p>Activate the RO-B1 robot</p>
+                <span>2 minutes ago</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- center area -->
+      <main class="av-content-area">
+        <div class="av-explorer glass">
+          <div class="explorer-hdr">Code Tree</div>
+          <div class="explorer-sub">File Explorer</div>
+          <div class="explorer-list" id="newTreeList">
+            <div class="folder-item">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>Modules</span>
+            </div>
+            <div class="folder-item">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>Assets</span>
+            </div>
+             <div class="folder-item">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>llskel</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="av-editor-view glass">
+          <div class="editor-tabs">
+            <div class="editor-tab active">src/engine/processor.js <span>×</span></div>
+          </div>
+          
+          <div class="editor-main">
+            <!-- code background -->
+            <div class="editor-code-bg" id="editorCodeBg"></div>
+            
+            <!-- robot layer -->
+            <div class="editor-robot-layer">
+               <div class="evaluating-robot-wrap" id="evalRobotWrap">
+                 <!-- robot will be mounted here -->
+                 <div class="hologram-screen">
+                    <div class="holo-content">
+                       <pre id="holoCodePreview">function optimizeDeployment() { ... }</pre>
+                    </div>
+                 </div>
+               </div>
+            </div>
+
+            <!-- right top analysis panel -->
+            <div class="editor-analysis-mini glass">
+              <div class="mini-analysis-hdr">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <span>AI Analysis</span>
+              </div>
+              <div class="stats-row">
+                <div class="stat-item err"><span class="dot"></span> Errors <strong>0</strong></div>
+                <div class="stat-item warn"><span class="dot"></span> Warnings <strong>2</strong></div>
+                <div class="stat-item sug"><span class="dot"></span> Suggestions <strong>4</strong></div>
+                <div class="stat-item ref"><span class="dot"></span> Refactor <strong>1</strong></div>
+              </div>
+              <div class="analysis-charts">
+                 <div class="chart-item">
+                    <div class="chart-label">Performance <span>338.60</span></div>
+                    <div class="chart-bar"><div class="bar-fill" style="width: 70%;"></div></div>
+                 </div>
+                 <div class="chart-item">
+                    <div class="chart-label">Errors <span>30</span></div>
+                    <div class="chart-bar"><div class="bar-fill" style="width: 20%;"></div></div>
+                 </div>
+                 <div class="chart-item">
+                    <div class="chart-label">Warnings <span>4</span></div>
+                    <div class="chart-bar"><div class="bar-fill" style="width: 40%;"></div></div>
+                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- right sidebar -->
+      <aside class="av-sidebar-right">
+        <div class="av-panel terminal glass">
+          <div class="av-panel-hdr">
+             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 9 4 4-4 4M12 19h7"/></svg>
+             <span>Live Terminal Logs</span>
+             <div class="term-tools">
+               <span>_</span><span>□</span><span>×</span>
+             </div>
+          </div>
+          <div class="console-new" id="newConsole">
+            <div class="line info">[INFO] Parsing repository...</div>
+            <div class="line success">[SUCCESS] Dependency check complete.</div>
+            <div class="line debug">[DEBUG] Analyzed src/router.js (12 warnings).</div>
+            <div class="line ai">[AI] Analyzing src/engine/processor.js...</div>
+            <div class="line status">[STATUS] Memory Usage: 64%</div>
+            <div class="line info">[INFO] Cloning repository...</div>
+            <div class="line success">[SUCCESS] Repository cloned into workspace.</div>
+            <div class="line status">Initializing evaluation protocol... [SUCCESS]</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div><!-- /analysisView -->
+
+  <script src="https://unpkg.com/three@0.162.0/build/three.min.js"></script>
+  <script src="https://unpkg.com/gsap@3.12.5/dist/gsap.min.js"></script>
+  <script src="https://unpkg.com/lottie-web@5.12.2/build/player/lottie.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
