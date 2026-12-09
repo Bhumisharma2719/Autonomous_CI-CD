@@ -4,7 +4,7 @@ A local web application prototype for scanning a GitHub repository's Python file
 
 > **Prototype and safety notice:** This project executes Python files from the repository you submit and may install that repository's dependencies into the active Python environment. Only use repositories you own or trust. Until execution is isolated, test with a disposable repository and a container/VM; do not point it at production or sensitive repositories.
 
-## What the project does final
+## What the project does
 
 The browser UI accepts a GitHub HTTPS URL and submits it to the local Python server. The server starts a background job and streams log/status events to the UI. The current workflow is:
 
