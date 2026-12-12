@@ -1,33 +1,17 @@
 from services.ai_service import query_model
-import ast
 
 
 def _strip_markdown_fences(text):
-    return text.replace("```python", "").replace("```", "")
+    lines = text.splitlines()
+    if len(lines) >= 2 and lines[0].strip().startswith("```") and lines[-1].strip() == "```":
+        return "\n".join(lines[1:-1])
+    return text
 
 
 def _extract_valid_python(text):
-    """Drop leading non-code lines until the response parses as Python."""
+    """Remove code fences without dropping potentially important source lines."""
     cleaned = _strip_markdown_fences(text).strip()
-    if not cleaned:
-        return cleaned
-
-    lines = cleaned.splitlines()
-
-    # Best-effort recovery for model preambles like:
-    # "Here is the corrected Python program:"
-    for start in range(0, len(lines)):
-        candidate = "\n".join(lines[start:]).strip()
-        if not candidate:
-            continue
-        try:
-            ast.parse(candidate)
-            return candidate
-        except SyntaxError:
-            continue
-
-    # Fallback to cleaned text; downstream patch step will validate again.
-    return cleaned
+    return cleaned + ("\n" if text.endswith(("\n", "\r")) and cleaned else "")
 
 def get_fix(error_message, original_code):
 
@@ -43,16 +27,15 @@ ORIGINAL CODE:
 {original_code}
 
 INSTRUCTIONS:
-1. Fix ALL errors in the code.
-2. Return the FULL corrected Python file.
-3. Do NOT include explanations.
-4. Do NOT include markdown like ```python or ``` .
-5. If the program is waiting for input(), replace input() with a default value.
-   Example:
-       name = "Test User"
-6. Ensure the final code runs without syntax or runtime errors.
-7. Do not return partial code.
-8. Output only pure Python code.
+1. Make the smallest targeted change that addresses the reported error.
+2. Return the FULL corrected Python file because the caller replaces one file.
+3. Preserve existing imports, dynamic imports, function/class signatures, module
+   boundaries, comments, configuration reads, input() calls, and unrelated logic.
+4. Do not copy functions or classes from imported modules into this file.
+5. Do not add fallback implementations that hide failed imports.
+6. Do not replace input(), environment variables, or configuration with hardcoded values.
+7. Do NOT include explanations or markdown fences; output only Python code.
+8. Do not return partial code.
 
 Return only the corrected full Python code.
 """
