@@ -2,6 +2,7 @@ import sys
 import os
 import difflib
 import re
+import hashlib
 
 from agents.repo_agent import clone_or_pull_repo
 from agents.execution_agent import run_python_project
@@ -12,6 +13,10 @@ from agents.commit_agent import commit_and_push
 from agents.scanner_agent import scan_repo   # ⭐ NEW
 
 MAX_ATTEMPTS = 5
+
+
+def _fix_fingerprint(fix):
+    return hashlib.sha256(str(fix).encode("utf-8")).hexdigest()
 
 
 # Count logical code changes
@@ -133,6 +138,8 @@ def run():
 
         print(f"\n🔧 Fixing file: {os.path.relpath(file_path, path)}")
 
+        seen_fix_fingerprints = set()
+
         for attempt in range(1, MAX_ATTEMPTS + 1):
 
             print(f"\nAttempt {attempt}")
@@ -150,7 +157,19 @@ def run():
             # get AI fix
             fix = get_fix(error, original_code)
 
-            patched = apply_patch(file_path, fix)
+            fingerprint = _fix_fingerprint(fix)
+            if fingerprint in seen_fix_fingerprints:
+                print("Repeated identical AI patch; stopping retries for this file.")
+                break
+            seen_fix_fingerprints.add(fingerprint)
+
+            patched = apply_patch(
+                file_path,
+                fix,
+                repo_path=path,
+                original_code=original_code,
+                error_message=error,
+            )
 
             if not patched:
                 print("⚠ AI response was invalid. Skipping this attempt.")
