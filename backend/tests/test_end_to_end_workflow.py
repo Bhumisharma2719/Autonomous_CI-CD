@@ -1,5 +1,3 @@
-import os
-from pathlib import Path
 import sys
 from unittest.mock import Mock
 
@@ -54,9 +52,27 @@ def create_local_git_remote(tmp_path, main_source=BROKEN_MAIN):
         file_path.write_text(content, encoding="utf-8")
     source_repo.index.add(list(sources))
     source_commit = source_repo.index.commit("Seed broken repair fixture")
-    source_repo.create_remote("origin", remote_path.as_uri()).push("main:main")
+    try:
+        source_repo.create_remote("origin", remote_path.as_uri()).push("main:main")
+    finally:
+        source_repo.close()
     bare_repo.git.symbolic_ref("HEAD", "refs/heads/main")
     return remote_path, bare_repo, source_commit
+
+
+@pytest.fixture
+def local_git_remote(tmp_path):
+    repositories = []
+
+    def create_remote(main_source=BROKEN_MAIN):
+        result = create_local_git_remote(tmp_path, main_source)
+        repositories.append(result[1])
+        return result
+
+    yield create_remote
+
+    for repository in repositories:
+        repository.close()
 
 
 def run_workflow(monkeypatch, tmp_path, remote_path, fix_responses):
@@ -85,9 +101,9 @@ def remote_repair_branches(bare_repo):
 
 
 def test_full_repair_flow_clones_repairs_executes_commits_and_pushes(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, local_git_remote
 ):
-    remote_path, bare_repo, source_commit = create_local_git_remote(tmp_path)
+    remote_path, bare_repo, source_commit = local_git_remote()
     analyses = []
     original_analyze = execution_agent.analyze_dependencies
 
@@ -119,12 +135,13 @@ def test_full_repair_flow_clones_repairs_executes_commits_and_pushes(
     pushed_source = pushed_commit.tree / "main.py"
     assert pushed_source.data_stream.read().decode("utf-8") == FIXED_MAIN
     assert clone_repo.active_branch.name == repair_branches[0]
+    clone_repo.close()
 
 
 def test_invalid_python_ai_response_is_rejected_and_not_pushed(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, local_git_remote
 ):
-    remote_path, bare_repo, _ = create_local_git_remote(tmp_path)
+    remote_path, bare_repo, _ = local_git_remote()
     clone_path, mocked_fix = run_workflow(
         monkeypatch,
         tmp_path,
@@ -140,9 +157,9 @@ def test_invalid_python_ai_response_is_rejected_and_not_pushed(
 
 
 def test_harmful_import_removal_is_rejected_without_file_change_or_push(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, local_git_remote
 ):
-    remote_path, bare_repo, _ = create_local_git_remote(tmp_path)
+    remote_path, bare_repo, _ = local_git_remote()
     harmful_fix = (
         "def add(left, right):\n"
         "    return left + right + 1\n"
@@ -161,9 +178,9 @@ def test_harmful_import_removal_is_rejected_without_file_change_or_push(
 
 
 def test_repair_validation_rejection_leaves_clone_unchanged(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, local_git_remote
 ):
-    remote_path, bare_repo, _ = create_local_git_remote(tmp_path)
+    remote_path, bare_repo, _ = local_git_remote()
     clone_path, _ = run_workflow(
         monkeypatch,
         tmp_path,
@@ -178,8 +195,10 @@ def test_repair_validation_rejection_leaves_clone_unchanged(
     assert remote_repair_branches(bare_repo) == []
 
 
-def test_repair_that_still_fails_execution_is_not_pushed(tmp_path, monkeypatch, capsys):
-    remote_path, bare_repo, _ = create_local_git_remote(tmp_path)
+def test_repair_that_still_fails_execution_is_not_pushed(
+    tmp_path, monkeypatch, capsys, local_git_remote
+):
+    remote_path, bare_repo, _ = local_git_remote()
     still_broken = FIXED_MAIN.replace(
         "print('RESULT=' + str(add(2, 3)))",
         "print('RESULT=' + str(add(2, 3)))\n    raise RuntimeError('still broken')",
@@ -201,14 +220,14 @@ def test_repair_that_still_fails_execution_is_not_pushed(tmp_path, monkeypatch, 
 
 
 def test_repeated_ineffective_ai_response_is_not_reapplied(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, local_git_remote
 ):
     repeated_runtime_failure = (
         "if __name__ == '__main__':\n"
         "    raise RuntimeError('still failing')\n"
     )
-    remote_path, bare_repo, _ = create_local_git_remote(
-        tmp_path, main_source="raise RuntimeError('initial failure')\n"
+    remote_path, bare_repo, _ = local_git_remote(
+        main_source="raise RuntimeError('initial failure')\n"
     )
     clone_path, mocked_fix = run_workflow(
         monkeypatch,
@@ -225,16 +244,16 @@ def test_repeated_ineffective_ai_response_is_not_reapplied(
 
 
 def test_real_push_failure_propagates_after_local_repair_commit(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, local_git_remote
 ):
-    remote_path, bare_repo, source_commit = create_local_git_remote(tmp_path)
+    remote_path, bare_repo, source_commit = local_git_remote()
     real_apply_patch = autonomous_agent.apply_patch
 
     def redirect_origin_to_missing_local_remote(*args, **kwargs):
         applied = real_apply_patch(*args, **kwargs)
         if applied:
-            cloned_repo = Repo(str(tmp_path / "repo" / "origin"))
-            cloned_repo.remote("origin").set_url((tmp_path / "missing.git").as_uri())
+            with Repo(str(tmp_path / "repo" / "origin")) as cloned_repo:
+                cloned_repo.remote("origin").set_url((tmp_path / "missing.git").as_uri())
         return applied
 
     monkeypatch.setattr(
@@ -244,12 +263,12 @@ def test_real_push_failure_propagates_after_local_repair_commit(
     with pytest.raises(GitCommandError):
         run_workflow(monkeypatch, tmp_path, remote_path, [FIXED_MAIN])
 
-    local_repo = Repo(str(tmp_path / "repo" / "origin"))
-    repair_branches = [
-        branch.name for branch in local_repo.branches if branch.name.startswith("ai-fix-")
-    ]
-    assert len(repair_branches) == 1
-    local_commit = local_repo.commit(repair_branches[0])
-    assert local_commit.parents[0].hexsha == source_commit.hexsha
-    assert (local_commit.tree / "main.py").data_stream.read().decode("utf-8") == FIXED_MAIN
-    assert remote_repair_branches(bare_repo) == []
+    with Repo(str(tmp_path / "repo" / "origin")) as local_repo:
+        repair_branches = [
+            branch.name for branch in local_repo.branches if branch.name.startswith("ai-fix-")
+        ]
+        assert len(repair_branches) == 1
+        local_commit = local_repo.commit(repair_branches[0])
+        assert local_commit.parents[0].hexsha == source_commit.hexsha
+        assert (local_commit.tree / "main.py").data_stream.read().decode("utf-8") == FIXED_MAIN
+        assert remote_repair_branches(bare_repo) == []
