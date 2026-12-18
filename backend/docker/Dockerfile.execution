@@ -1,0 +1,13 @@
+# Update both the Python patch tag and the official multi-platform digest together.
+# Review the Docker Official Image release, rebuild, and run the Docker integration test.
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+
+ENV HOME=/tmp \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    TMPDIR=/tmp
+
+WORKDIR /workspace
+USER 10001:10001
+
+CMD ["python", "-c", "import time; time.sleep(86400)"]
