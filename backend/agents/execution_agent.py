@@ -1,17 +1,9 @@
 import subprocess
 import os
-import re
 import ast
+import sys
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-
-
-MODULE_NAME_MAP = {
-    "cv2": "opencv-python",
-    "sklearn": "scikit-learn",
-    "PIL": "pillow",
-    "yaml": "pyyaml"
-}
 
 
 # ---------------- Dependency Install ----------------
@@ -22,15 +14,10 @@ def install_dependencies(repo_path):
 
     if os.path.exists(requirements_file):
 
-        print("📦 Installing dependencies from requirements.txt")
-
-        subprocess.run(
-            ["pip", "install", "-r", "requirements.txt"],
-            cwd=repo_path,
-            check=False
+        print(
+            "requirements.txt found. Automatic dependency installation is disabled; "
+            "declared packages must already be available in the active Python environment."
         )
-
-        print("✅ Dependencies installed")
 
 
 # ---------------- Python File Detection ----------------
@@ -415,31 +402,15 @@ def detect_entry_file(repo_path, python_files, graph):
     return None
 
 
-# ---------------- Missing Module Installer ----------------
-
-def install_missing_module(error_output):
-
-    match = re.search(r"No module named '(.+?)'", error_output)
-
-    if not match:
-        return False
-
-    module_name = match.group(1)
-
-    pip_name = MODULE_NAME_MAP.get(module_name, module_name)
-
-    print(f"📦 Installing missing module: {pip_name}")
-
-    subprocess.run(["pip", "install", pip_name], check=False)
-
-    return True
-
+# ---------------- Runtime Import Diagnostics ----------------
 
 # ---------------- Main Execution ----------------
 
 def run_python_project(repo_path, target_file=None):
 
     try:
+
+        repo_path = os.path.abspath(repo_path)
 
         install_dependencies(repo_path)
 
@@ -505,8 +476,6 @@ def run_python_project(repo_path, target_file=None):
 
         print("🎯 Final execution order:", execution_order)
 
-        installed_modules = set()
-
         # Execute files
         for file in execution_order:
 
@@ -517,7 +486,7 @@ def run_python_project(repo_path, target_file=None):
                 try:
 
                     result = subprocess.run(
-                        ["python", file],
+                        [sys.executable, file],
                         cwd=repo_path,
                         capture_output=True,
                         text=True,
@@ -533,21 +502,11 @@ def run_python_project(repo_path, target_file=None):
 
                     if result.returncode != 0:
 
-                        match = re.search(r"No module named '(.+?)'", result.stderr)
-
-                        if match:
-
-                            module_name = match.group(1)
-
-                            if module_name in installed_modules:
-                                break
-
-                            success = install_missing_module(result.stderr)
-
-                            if success:
-                                installed_modules.add(module_name)
-                                print("🔁 Re-running after installing dependency\n")
-                                continue
+                        if "ModuleNotFoundError" in result.stderr or "No module named" in result.stderr:
+                            print(
+                                "Import failed. No package was installed; check repository-local imports "
+                                "and make declared dependencies available in the active environment."
+                            )
 
                         print(f"\n❌ Error detected in {file}")
 
