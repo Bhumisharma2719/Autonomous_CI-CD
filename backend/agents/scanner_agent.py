@@ -1,8 +1,11 @@
 import os
 import subprocess
+import sys
 
 
 def scan_repo(repo_path):
+
+    repo_path = os.path.abspath(repo_path)
 
     results = {}
 
@@ -28,7 +31,7 @@ def scan_repo(repo_path):
             try:
 
                 syntax_check = subprocess.run(
-                    ["python", "-m", "py_compile", file_path],
+                    [sys.executable, "-m", "py_compile", file_path],
                     capture_output=True,
                     text=True
                 )
@@ -47,7 +50,7 @@ def scan_repo(repo_path):
             try:
 
                 runtime_check = subprocess.run(
-                    ["python", file_path],
+                    [sys.executable, file_path],
                     capture_output=True,
                     text=True,
                     timeout=5,
