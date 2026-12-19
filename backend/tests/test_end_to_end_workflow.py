@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 from unittest.mock import Mock
 
 from git import Repo
@@ -28,6 +29,8 @@ FIXED_MAIN = (
 )
 
 OTHER_FILES = {
+    # Keep the fixture package independent from third-party packages named utils.
+    "utils/__init__.py": "",
     "utils/calculator.py": (
         "from utils.helper import bias\n"
         "def add(left, right):\n"
@@ -117,8 +120,8 @@ def test_full_repair_flow_clones_repairs_executes_commits_and_pushes(
 
     output = capsys.readouterr().out
     assert "Cloning repository" in output
-    assert "main.py -> ['utils/calculator.py', 'utils/helper.py']" in output
-    assert "utils/calculator.py -> ['utils/helper.py']" in output
+    assert "main.py -> ['utils/__init__.py', 'utils/calculator.py', 'utils/helper.py']" in output
+    assert "utils/calculator.py -> ['utils/__init__.py', 'utils/helper.py']" in output
     assert "RESULT=6" in output
     assert "Project executed successfully" in output
     assert mocked_fix.call_count == 1
@@ -272,3 +275,41 @@ def test_real_push_failure_propagates_after_local_repair_commit(
         assert local_commit.parents[0].hexsha == source_commit.hexsha
         assert (local_commit.tree / "main.py").data_stream.read().decode("utf-8") == FIXED_MAIN
         assert remote_repair_branches(bare_repo) == []
+
+
+def test_unresolved_import_failure_does_not_install_or_push(
+    tmp_path, monkeypatch, capsys, local_git_remote
+):
+    remote_path, bare_repo, _ = local_git_remote(
+        main_source="import unknown_external_module_for_test\n"
+    )
+    monkeypatch.setattr(
+        autonomous_agent,
+        "scan_repo",
+        lambda repository: {
+            str(Path(repository) / "main.py"): "OK",
+            str(Path(repository) / "utils" / "calculator.py"): "OK",
+            str(Path(repository) / "utils" / "helper.py"): "OK",
+            str(Path(repository) / "utils" / "__init__.py"): "OK",
+        },
+    )
+    original_run = execution_agent.subprocess.run
+    commands = []
+
+    def record_run(command, *args, **kwargs):
+        commands.append(list(command))
+        return original_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(execution_agent.subprocess, "run", record_run)
+    clone_path, mocked_fix = run_workflow(monkeypatch, tmp_path, remote_path, [])
+
+    output = capsys.readouterr().out
+    assert "No package was installed" in output
+    assert "Push skipped because project still has errors" in output
+    assert mocked_fix.call_count == 0
+    assert remote_repair_branches(bare_repo) == []
+    assert all(command[0] == sys.executable for command in commands)
+    assert not any("pip" in " ".join(command).casefold() for command in commands)
+    assert (clone_path / "main.py").read_text(encoding="utf-8") == (
+        "import unknown_external_module_for_test\n"
+    )
