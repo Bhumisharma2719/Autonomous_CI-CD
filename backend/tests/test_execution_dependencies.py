@@ -1,4 +1,6 @@
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -8,6 +10,7 @@ from agents.execution_agent import (
     get_all_python_files,
     get_execution_order,
 )
+from agents import execution_agent, scanner_agent
 
 
 def make_repo(tmp_path, sources):
@@ -250,3 +253,116 @@ def test_parse_errors_are_reported_instead_of_silently_looking_clean(tmp_path):
     analysis = make_repo(tmp_path, {"broken.py": "import utils\nif True\n"})
     assert analysis["graph"]["broken.py"] == []
     assert "broken.py" in analysis["parse_errors"]
+
+
+def _run_project_recording_commands(tmp_path, monkeypatch, sources):
+    for relative_path, content in sources.items():
+        file_path = tmp_path / relative_path
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text(content, encoding="utf-8")
+
+    original_run = subprocess.run
+    commands = []
+
+    def record_run(command, *args, **kwargs):
+        commands.append(list(command))
+        return original_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(execution_agent.subprocess, "run", record_run)
+    result = execution_agent.run_python_project(str(tmp_path))
+    return result, commands
+
+
+def test_local_utils_helper_and_calculator_imports_never_trigger_pip(
+    tmp_path, monkeypatch
+):
+    result, commands = _run_project_recording_commands(
+        tmp_path,
+        monkeypatch,
+        {
+            "main.py": (
+                "from utils.calculator import add\n"
+                "import importlib\n"
+                "importlib.import_module('utils.helper')\n"
+                "print(add(2, 4))\n"
+            ),
+            # An explicit package initializer prevents an unrelated installed
+            # regular package named utils from shadowing this fixture.
+            "utils/__init__.py": "",
+            "utils/calculator.py": (
+                "from utils.helper import bias\n"
+                "def add(left, right): return left + right + bias\n"
+            ),
+            "utils/helper.py": "bias = 1\n",
+        },
+    )
+
+    assert result == "No errors"
+    assert all(command[0] == sys.executable for command in commands)
+    assert not any("pip" in " ".join(command).casefold() for command in commands)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_message"),
+    [
+        ("import json\nprint(json.dumps({'ok': True}))\n", None),
+        ("import definitely_missing_external_module_for_test\n", "No module named"),
+        (
+            "from local_pkg.missing_module import value\n",
+            "No module named",
+        ),
+    ],
+)
+def test_import_failures_and_stdlib_never_trigger_pip(
+    tmp_path, monkeypatch, source, expected_message
+):
+    sources = {"main.py": source}
+    if source.startswith("from local_pkg"):
+        sources["local_pkg/__init__.py"] = ""
+
+    result, commands = _run_project_recording_commands(
+        tmp_path, monkeypatch, sources
+    )
+
+    assert all(command[0] == sys.executable for command in commands)
+    assert not any("pip" in " ".join(command).casefold() for command in commands)
+    if expected_message is None:
+        assert result == "No errors"
+    else:
+        assert result.startswith("File: main.py\n")
+        assert expected_message in result
+        assert result != "No errors"
+
+
+def test_requirements_file_is_not_installed_into_host_environment(
+    tmp_path, monkeypatch, capsys
+):
+    result, commands = _run_project_recording_commands(
+        tmp_path,
+        monkeypatch,
+        {
+            "requirements.txt": "untrusted-package-name-that-is-not-installed\n",
+            "main.py": "print('safe')\n",
+        },
+    )
+
+    assert result == "No errors"
+    assert "Automatic dependency installation is disabled" in capsys.readouterr().out
+    assert all(command[0] == sys.executable for command in commands)
+    assert not any("pip" in " ".join(command).casefold() for command in commands)
+
+
+def test_scanner_uses_active_python_interpreter(tmp_path, monkeypatch):
+    file_path = tmp_path / "main.py"
+    file_path.write_text("print('scanner-fixture')\n", encoding="utf-8")
+    original_run = subprocess.run
+    commands = []
+
+    def record_run(command, *args, **kwargs):
+        commands.append(list(command))
+        return original_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(scanner_agent.subprocess, "run", record_run)
+    assert scanner_agent.scan_repo(str(tmp_path)) == {str(file_path): "OK"}
+    assert len(commands) == 2
+    assert all(command[0] == sys.executable for command in commands)
