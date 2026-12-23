@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -95,10 +96,49 @@ def docker_mock(*, runtime=None, copy_returncode=0, start_returncode=0, cleanup_
     return run, calls
 
 
+def _fake_execution_popen(runtime):
+    original_popen = subprocess.Popen
+
+    def spawn(command, **kwargs):
+        if isinstance(runtime, BaseException) and not isinstance(
+            runtime, subprocess.TimeoutExpired
+        ):
+            raise runtime
+        if isinstance(runtime, str):
+            source = runtime
+        elif isinstance(runtime, subprocess.TimeoutExpired):
+            source = (
+                "import sys, time\n"
+                "sys.stdout.write('partial output'); sys.stdout.flush()\n"
+                "sys.stderr.write('partial stderr'); sys.stderr.flush()\n"
+                "time.sleep(30)\n"
+            )
+        else:
+            value = runtime or subprocess.CompletedProcess(
+                command, 0, stdout="container output\n", stderr=""
+            )
+            stdout = value.stdout or ""
+            stderr = value.stderr or ""
+            stdout = stdout.encode() if isinstance(stdout, str) else stdout
+            stderr = stderr.encode() if isinstance(stderr, str) else stderr
+            source = (
+                "import sys\n"
+                f"sys.stdout.buffer.write({stdout!r}); sys.stdout.flush()\n"
+                f"sys.stderr.buffer.write({stderr!r}); sys.stderr.flush()\n"
+                f"sys.exit({value.returncode})\n"
+            )
+        return original_popen([sys.executable, "-c", source], **kwargs)
+
+    return spawn
+
+
 def run_service(monkeypatch, tmp_path, *, mock_kwargs=None, service_config=None):
     write_files(tmp_path, {"main.py": "print('hello')\n", "lib/value.txt": "value"})
     runner, calls = docker_mock(**(mock_kwargs or {}))
     monkeypatch.setattr(subprocess, "run", runner)
+    monkeypatch.setattr(
+        subprocess, "Popen", _fake_execution_popen((mock_kwargs or {}).get("runtime"))
+    )
     service = DockerExecutionService(service_config or config())
     result = service.execute_python_file(tmp_path, "main.py")
     return result, calls
@@ -111,6 +151,7 @@ def test_docker_config_has_conservative_defaults_and_environment_overrides(monke
     assert defaults.memory_limit == "512m"
     assert defaults.memory_swap_limit == "512m"
     assert defaults.pids_limit == 64
+    assert defaults.max_output_bytes == 1024 * 1024
     assert defaults.max_file_count == 5000
     assert defaults.max_file_size_bytes == 10 * 1024 * 1024
     assert defaults.max_snapshot_size_bytes == 100 * 1024 * 1024
@@ -118,10 +159,12 @@ def test_docker_config_has_conservative_defaults_and_environment_overrides(monke
     monkeypatch.setenv("DOCKER_EXECUTION_CPUS", "1.5")
     monkeypatch.setenv("DOCKER_EXECUTION_TIMEOUT_SECONDS", "8")
     monkeypatch.setenv("DOCKER_EXECUTION_MAX_FILES", "20")
+    monkeypatch.setenv("DOCKER_EXECUTION_MAX_OUTPUT_BYTES", "2048")
     loaded = DockerExecutionConfig.from_env()
     assert loaded.cpus == 1.5
     assert loaded.execution_timeout_seconds == 8
     assert loaded.max_file_count == 20
+    assert loaded.max_output_bytes == 2048
 
 
 @pytest.mark.parametrize(
@@ -130,6 +173,7 @@ def test_docker_config_has_conservative_defaults_and_environment_overrides(monke
         {"cpus": 0},
         {"memory_limit": "unbounded"},
         {"pids_limit": 0},
+        {"max_output_bytes": 32},
         {"execution_timeout_seconds": float("inf")},
         {"max_file_size_bytes": 2048, "max_snapshot_size_bytes": 1024},
         {"max_snapshot_size_bytes": 1024, "workspace_tmpfs_size_bytes": 512},
@@ -306,17 +350,107 @@ def test_execution_timeout_kills_waits_for_and_removes_container(monkeypatch, tm
     timeout = subprocess.TimeoutExpired(
         ["docker", "exec"], 10, output=b"partial output", stderr=b"partial stderr"
     )
-    result, calls = run_service(monkeypatch, tmp_path, mock_kwargs={"runtime": timeout})
+    result, calls = run_service(
+        monkeypatch,
+        tmp_path,
+        mock_kwargs={"runtime": timeout},
+        service_config=config(execution_timeout_seconds=0.2),
+    )
     cleanup_args = [command[1:] for command, _ in calls]
     assert result.timed_out
     assert result.return_code is None
     assert result.stdout == "partial output"
     assert "partial stderr" in result.stderr
-    assert "10-second timeout" in result.stderr
+    assert "0.2-second timeout" in result.stderr
     assert ["kill", CONTAINER_ID] in cleanup_args
     assert ["wait", CONTAINER_ID] in cleanup_args
     assert ["rm", CONTAINER_ID] in cleanup_args
     assert result.container_removed
+
+
+def test_large_stdout_is_truncated_within_combined_budget(monkeypatch, tmp_path):
+    result, _ = run_service(
+        monkeypatch,
+        tmp_path,
+        mock_kwargs={"runtime": "import sys; sys.stdout.buffer.write(b'O' * 2000000)"},
+        service_config=config(max_output_bytes=1024),
+    )
+    assert result.return_code == 0
+    assert "...[output truncated]..." in result.stdout
+    assert result.stderr == ""
+    assert len(result.stdout.encode()) + len(result.stderr.encode()) <= 1024
+
+
+def test_large_stderr_is_truncated_within_combined_budget(monkeypatch, tmp_path):
+    result, _ = run_service(
+        monkeypatch,
+        tmp_path,
+        mock_kwargs={"runtime": "import sys; sys.stderr.buffer.write(b'E' * 2000000)"},
+        service_config=config(max_output_bytes=1024),
+    )
+    assert result.return_code == 0
+    assert "...[output truncated]..." in result.stderr
+    assert result.stdout == ""
+    assert len(result.stdout.encode()) + len(result.stderr.encode()) <= 1024
+
+
+def test_simultaneous_continuous_output_is_drained_without_deadlock(monkeypatch, tmp_path):
+    source = (
+        "import sys, threading\n"
+        "def write(stream, char):\n"
+        "    for _ in range(2000):\n"
+        "        stream.buffer.write(char * 4096); stream.flush()\n"
+        "threads = [threading.Thread(target=write, args=(sys.stdout, b'O')), "
+        "threading.Thread(target=write, args=(sys.stderr, b'E'))]\n"
+        "[thread.start() for thread in threads]\n"
+        "[thread.join() for thread in threads]\n"
+    )
+    result, _ = run_service(
+        monkeypatch,
+        tmp_path,
+        mock_kwargs={"runtime": source},
+        service_config=config(max_output_bytes=4096, execution_timeout_seconds=3),
+    )
+    assert result.return_code == 0
+    assert result.stdout.startswith("O")
+    assert result.stderr.startswith("E")
+    assert "...[output truncated]..." in result.stdout + result.stderr
+    assert len(result.stdout.encode()) + len(result.stderr.encode()) <= 4096
+
+
+def test_output_capture_failure_terminates_cli_and_cleans_container(
+    monkeypatch, tmp_path
+):
+    runner, calls = docker_mock()
+    monkeypatch.setattr(subprocess, "run", runner)
+    original_popen = subprocess.Popen
+
+    class BrokenStdout:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+
+        def read(self, size):
+            raise OSError("simulated pipe read failure")
+
+        def close(self):
+            self.wrapped.close()
+
+    def broken_popen(command, **kwargs):
+        process = original_popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"], **kwargs
+        )
+        process.stdout = BrokenStdout(process.stdout)
+        return process
+
+    monkeypatch.setattr(subprocess, "Popen", broken_popen)
+    write_files(tmp_path, {"main.py": "pass\n"})
+    with pytest.raises(DockerExecutionError, match="Could not capture Docker execution output"):
+        DockerExecutionService(config(execution_timeout_seconds=5)).execute_python_file(
+            tmp_path, "main.py"
+        )
+    commands = [command[1:] for command, _ in calls]
+    assert ["kill", CONTAINER_ID] in commands or ["stop", "--time", "1", CONTAINER_ID] in commands
+    assert ["rm", CONTAINER_ID] in commands
 
 
 def test_container_creation_failure_does_not_attempt_host_fallback(monkeypatch, tmp_path):
