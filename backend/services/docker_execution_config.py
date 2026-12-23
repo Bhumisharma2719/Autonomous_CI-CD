@@ -26,6 +26,7 @@ class DockerExecutionConfig:
     pids_limit: int = 64
     execution_timeout_seconds: float = 10.0
     docker_command_timeout_seconds: float = 45.0
+    max_output_bytes: int = 1024 * 1024
     max_file_count: int = 5000
     max_file_size_bytes: int = 10 * 1024 * 1024
     max_snapshot_size_bytes: int = 100 * 1024 * 1024
@@ -46,6 +47,7 @@ class DockerExecutionConfig:
 
         positive_values = {
             "pids_limit": self.pids_limit,
+            "max_output_bytes": self.max_output_bytes,
             "max_file_count": self.max_file_count,
             "max_file_size_bytes": self.max_file_size_bytes,
             "max_snapshot_size_bytes": self.max_snapshot_size_bytes,
@@ -55,6 +57,10 @@ class DockerExecutionConfig:
         for name, value in positive_values.items():
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise DockerExecutionConfigurationError(f"{name} must be a positive integer.")
+        if self.max_output_bytes < 64:
+            raise DockerExecutionConfigurationError(
+                "Maximum output capture size must be at least 64 bytes."
+            )
 
         timeouts = {
             "execution_timeout_seconds": self.execution_timeout_seconds,
@@ -101,6 +107,9 @@ class DockerExecutionConfig:
             ),
             docker_command_timeout_seconds=number(
                 "DOCKER_EXECUTION_COMMAND_TIMEOUT_SECONDS", 45.0, float
+            ),
+            max_output_bytes=number(
+                "DOCKER_EXECUTION_MAX_OUTPUT_BYTES", 1024 * 1024, int
             ),
             max_file_count=number("DOCKER_EXECUTION_MAX_FILES", 5000, int),
             max_file_size_bytes=number(
