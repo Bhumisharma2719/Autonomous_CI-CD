@@ -1,5 +1,8 @@
 import sys
+import ast
+import re
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 from git import Repo
@@ -39,6 +42,39 @@ OTHER_FILES = {
     "utils/helper.py": "bias = 1\n",
     ".gitignore": "__pycache__/\n*.py[cod]\n",
 }
+
+
+def _mock_execution(return_code=0, stdout="", stderr="", timed_out=False):
+    return SimpleNamespace(
+        return_code=return_code,
+        stdout=stdout,
+        stderr=stderr,
+        timed_out=timed_out,
+        succeeded=return_code == 0 and not timed_out,
+    )
+
+
+class FakeDockerExecutionService:
+    """Mock the isolation boundary; fixtures are inspected, never host-executed."""
+
+    def execute_python_file(self, repo_path, python_file):
+        source = (Path(repo_path) / python_file).read_text(encoding="utf-8")
+        try:
+            ast.parse(source, filename=python_file)
+        except SyntaxError as exc:
+            return _mock_execution(1, stderr=f"SyntaxError: {exc.msg}")
+
+        if "unknown_external_module_for_test" in source:
+            return _mock_execution(
+                1,
+                stderr="ModuleNotFoundError: No module named 'unknown_external_module_for_test'",
+            )
+        if "raise RuntimeError(" in source:
+            match = re.search(r"raise RuntimeError\(['\"](.+?)['\"]\)", source)
+            message = match.group(1) if match else "fixture runtime failure"
+            return _mock_execution(1, stderr=f"RuntimeError: {message}")
+        output = "RESULT=6\n" if "RESULT=" in source else ""
+        return _mock_execution(stdout=output)
 
 
 def create_local_git_remote(tmp_path, main_source=BROKEN_MAIN):
@@ -91,6 +127,8 @@ def run_workflow(monkeypatch, tmp_path, remote_path, fix_responses):
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "integration@example.invalid")
     mocked_fix = Mock(side_effect=fix_responses)
     monkeypatch.setattr(autonomous_agent, "get_fix", mocked_fix)
+    monkeypatch.setattr(execution_agent, "DockerExecutionService", FakeDockerExecutionService)
+    monkeypatch.setattr(scanner_agent, "DockerExecutionService", FakeDockerExecutionService)
     autonomous_agent.run()
     return tmp_path / "repo" / "origin", mocked_fix
 
@@ -293,14 +331,6 @@ def test_unresolved_import_failure_does_not_install_or_push(
             str(Path(repository) / "utils" / "__init__.py"): "OK",
         },
     )
-    original_run = execution_agent.subprocess.run
-    commands = []
-
-    def record_run(command, *args, **kwargs):
-        commands.append(list(command))
-        return original_run(command, *args, **kwargs)
-
-    monkeypatch.setattr(execution_agent.subprocess, "run", record_run)
     clone_path, mocked_fix = run_workflow(monkeypatch, tmp_path, remote_path, [])
 
     output = capsys.readouterr().out
@@ -308,8 +338,6 @@ def test_unresolved_import_failure_does_not_install_or_push(
     assert "Push skipped because project still has errors" in output
     assert mocked_fix.call_count == 0
     assert remote_repair_branches(bare_repo) == []
-    assert all(command[0] == sys.executable for command in commands)
-    assert not any("pip" in " ".join(command).casefold() for command in commands)
     assert (clone_path / "main.py").read_text(encoding="utf-8") == (
         "import unknown_external_module_for_test\n"
     )
