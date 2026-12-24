@@ -4,7 +4,7 @@ A local Python application that scans Python repositories, requests targeted rep
 
 > **Safety:** This project executes code from repositories you submit. It may also install a repository's dependencies into the active Python environment. Use repositories you own or trust, and test with disposable repositories. Execution is not isolated in Docker or another sandbox; do not use this application with untrusted or sensitive code.
 
-## Contents hd
+## Contents
 
 - [Architecture and workflow](#architecture-and-workflow)
 - [Implemented capabilities](#implemented-capabilities)
