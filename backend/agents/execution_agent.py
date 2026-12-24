@@ -1,9 +1,9 @@
-import subprocess
 import os
 import ast
-import sys
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+
+from services.docker_execution_service import DockerExecutionService
 
 
 # ---------------- Dependency Install ----------------
@@ -15,8 +15,8 @@ def install_dependencies(repo_path):
     if os.path.exists(requirements_file):
 
         print(
-            "requirements.txt found. Automatic dependency installation is disabled; "
-            "declared packages must already be available in the active Python environment."
+            "requirements.txt found. The isolated Docker runtime does not install "
+            "repository dependencies; unavailable imports will be reported as execution failures."
         )
 
 
@@ -485,14 +485,7 @@ def run_python_project(repo_path, target_file=None):
 
                 try:
 
-                    result = subprocess.run(
-                        [sys.executable, file],
-                        cwd=repo_path,
-                        capture_output=True,
-                        text=True,
-                        timeout=20,
-                        env={**os.environ, "PYTHONPATH": repo_path}
-                    )
+                    result = DockerExecutionService().execute_python_file(repo_path, file)
 
                     if result.stdout:
                         print("STDOUT:", result.stdout)
@@ -500,12 +493,15 @@ def run_python_project(repo_path, target_file=None):
                     if result.stderr:
                         print("STDERR:", result.stderr)
 
-                    if result.returncode != 0:
+                    if result.timed_out:
+                        print(f"\n⏱ Timeout in {file}")
+                        return f"TimeoutError: {file} stuck."
 
+                    if result.return_code != 0:
                         if "ModuleNotFoundError" in result.stderr or "No module named" in result.stderr:
                             print(
-                                "Import failed. No package was installed; check repository-local imports "
-                                "and make declared dependencies available in the active environment."
+                                "Import failed inside the isolated Docker runtime. No package was installed; "
+                                "check repository-local imports and declared dependencies."
                             )
 
                         print(f"\n❌ Error detected in {file}")
@@ -517,11 +513,8 @@ def run_python_project(repo_path, target_file=None):
                         print(f"✅ {file} executed successfully")
                         break
 
-                except subprocess.TimeoutExpired:
-
-                    print(f"⏱ Timeout in {file}")
-
-                    return f"TimeoutError: {file} stuck."
+                except Exception as exc:
+                    return f"Docker execution failed for {file}: {exc}"
 
         print("\n🎉 All Python files executed successfully")
 
