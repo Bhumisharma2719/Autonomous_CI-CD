@@ -1,6 +1,5 @@
 from pathlib import Path
-import subprocess
-import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -255,51 +254,50 @@ def test_parse_errors_are_reported_instead_of_silently_looking_clean(tmp_path):
     assert "broken.py" in analysis["parse_errors"]
 
 
-def _run_project_recording_commands(tmp_path, monkeypatch, sources):
+def _write_repo(tmp_path, sources):
     for relative_path, content in sources.items():
         file_path = tmp_path / relative_path
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(content, encoding="utf-8")
 
-    original_run = subprocess.run
-    commands = []
 
-    def record_run(command, *args, **kwargs):
-        commands.append(list(command))
-        return original_run(command, *args, **kwargs)
-
-    monkeypatch.setattr(execution_agent.subprocess, "run", record_run)
-    result = execution_agent.run_python_project(str(tmp_path))
-    return result, commands
+def _execution_result(return_code=0, stdout="", stderr="", timed_out=False):
+    return SimpleNamespace(
+        return_code=return_code,
+        stdout=stdout,
+        stderr=stderr,
+        timed_out=timed_out,
+        succeeded=return_code == 0 and not timed_out,
+    )
 
 
 def test_local_utils_helper_and_calculator_imports_never_trigger_pip(
     tmp_path, monkeypatch
 ):
-    result, commands = _run_project_recording_commands(
+    _write_repo(
         tmp_path,
-        monkeypatch,
         {
-            "main.py": (
-                "from utils.calculator import add\n"
-                "import importlib\n"
-                "importlib.import_module('utils.helper')\n"
-                "print(add(2, 4))\n"
-            ),
-            # An explicit package initializer prevents an unrelated installed
-            # regular package named utils from shadowing this fixture.
+            "main.py": "from utils.calculator import add\nimport utils.helper\n",
             "utils/__init__.py": "",
-            "utils/calculator.py": (
-                "from utils.helper import bias\n"
-                "def add(left, right): return left + right + bias\n"
-            ),
+            "utils/calculator.py": "from utils.helper import bias\ndef add(a, b): return a + b + bias\n",
             "utils/helper.py": "bias = 1\n",
         },
     )
+    calls = []
 
+    class DockerMock:
+        def execute_python_file(self, repo_path, python_file):
+            calls.append((repo_path, python_file))
+            return _execution_result()
+
+    monkeypatch.setattr(execution_agent, "DockerExecutionService", DockerMock)
+    result = execution_agent.run_python_project(str(tmp_path))
     assert result == "No errors"
-    assert all(command[0] == sys.executable for command in commands)
-    assert not any("pip" in " ".join(command).casefold() for command in commands)
+    assert {Path(path).as_posix() for _, path in calls} == {
+        "main.py",
+        "utils/calculator.py",
+        "utils/helper.py",
+    }
 
 
 @pytest.mark.parametrize(
@@ -320,12 +318,19 @@ def test_import_failures_and_stdlib_never_trigger_pip(
     if source.startswith("from local_pkg"):
         sources["local_pkg/__init__.py"] = ""
 
-    result, commands = _run_project_recording_commands(
-        tmp_path, monkeypatch, sources
-    )
+    _write_repo(tmp_path, sources)
 
-    assert all(command[0] == sys.executable for command in commands)
-    assert not any("pip" in " ".join(command).casefold() for command in commands)
+    class DockerMock:
+        def execute_python_file(self, repo_path, python_file):
+            if expected_message:
+                return _execution_result(
+                    1,
+                    stderr=f"ModuleNotFoundError: {expected_message} from {python_file}",
+                )
+            return _execution_result(stdout="stdlib ok\n")
+
+    monkeypatch.setattr(execution_agent, "DockerExecutionService", DockerMock)
+    result = execution_agent.run_python_project(str(tmp_path))
     if expected_message is None:
         assert result == "No errors"
     else:
@@ -337,32 +342,118 @@ def test_import_failures_and_stdlib_never_trigger_pip(
 def test_requirements_file_is_not_installed_into_host_environment(
     tmp_path, monkeypatch, capsys
 ):
-    result, commands = _run_project_recording_commands(
+    _write_repo(
         tmp_path,
-        monkeypatch,
         {
             "requirements.txt": "untrusted-package-name-that-is-not-installed\n",
             "main.py": "print('safe')\n",
         },
     )
 
+    class DockerMock:
+        def execute_python_file(self, repo_path, python_file):
+            return _execution_result()
+
+    monkeypatch.setattr(execution_agent, "DockerExecutionService", DockerMock)
+    result = execution_agent.run_python_project(str(tmp_path))
     assert result == "No errors"
-    assert "Automatic dependency installation is disabled" in capsys.readouterr().out
-    assert all(command[0] == sys.executable for command in commands)
-    assert not any("pip" in " ".join(command).casefold() for command in commands)
+    assert "Docker runtime does not install" in capsys.readouterr().out
 
 
-def test_scanner_uses_active_python_interpreter(tmp_path, monkeypatch):
+def test_scanner_uses_docker_for_syntax_and_runtime_checks(tmp_path, monkeypatch):
     file_path = tmp_path / "main.py"
     file_path.write_text("print('scanner-fixture')\n", encoding="utf-8")
-    original_run = subprocess.run
-    commands = []
+    calls = []
 
-    def record_run(command, *args, **kwargs):
-        commands.append(list(command))
-        return original_run(command, *args, **kwargs)
+    class DockerMock:
+        def execute_python_file(self, repo_path, python_file):
+            calls.append((repo_path, python_file))
+            return _execution_result(stdout="scanner-fixture\n")
 
-    monkeypatch.setattr(scanner_agent.subprocess, "run", record_run)
+    monkeypatch.setattr(scanner_agent, "DockerExecutionService", DockerMock)
     assert scanner_agent.scan_repo(str(tmp_path)) == {str(file_path): "OK"}
-    assert len(commands) == 2
-    assert all(command[0] == sys.executable for command in commands)
+    assert calls == [(str(tmp_path), "main.py")]
+
+
+def test_scanner_reports_syntax_failure_from_isolated_execution(tmp_path, monkeypatch):
+    file_path = tmp_path / "broken.py"
+    file_path.write_text("if True\n    pass\n", encoding="utf-8")
+
+    class DockerMock:
+        def execute_python_file(self, repo_path, python_file):
+            return _execution_result(1, stderr="SyntaxError: expected ':'")
+
+    monkeypatch.setattr(scanner_agent, "DockerExecutionService", DockerMock)
+    result = scanner_agent.scan_repo(str(tmp_path))
+    assert result == {str(file_path): "SyntaxError: expected ':'"}
+
+
+def test_scanner_reports_missing_external_dependency_without_success(
+    tmp_path, monkeypatch
+):
+    file_path = tmp_path / "main.py"
+    file_path.write_text("import project_dependency\n", encoding="utf-8")
+
+    class DockerMock:
+        def execute_python_file(self, repo_path, python_file):
+            return _execution_result(
+                1,
+                stderr="ModuleNotFoundError: No module named 'project_dependency'",
+            )
+
+    monkeypatch.setattr(scanner_agent, "DockerExecutionService", DockerMock)
+    result = scanner_agent.scan_repo(str(tmp_path))
+    assert result[str(file_path)] != "OK"
+    assert "ModuleNotFoundError" in result[str(file_path)]
+
+
+def test_scanner_fails_closed_when_docker_is_unavailable(tmp_path, monkeypatch):
+    file_path = tmp_path / "main.py"
+    file_path.write_text("print('should not run on host')\n", encoding="utf-8")
+
+    class DockerMock:
+        def execute_python_file(self, repo_path, python_file):
+            raise RuntimeError("Docker Engine is unavailable")
+
+    monkeypatch.setattr(scanner_agent, "DockerExecutionService", DockerMock)
+    result = scanner_agent.scan_repo(str(tmp_path))
+    assert "Docker execution failed" in result[str(file_path)]
+    assert "Docker Engine is unavailable" in result[str(file_path)]
+
+
+def test_execution_agent_does_not_fall_back_to_host_on_docker_failure(
+    tmp_path, monkeypatch
+):
+    _write_repo(tmp_path, {"main.py": "print('no host fallback')\n"})
+
+    class DockerMock:
+        def execute_python_file(self, repo_path, python_file):
+            raise RuntimeError("execution image unavailable")
+
+    monkeypatch.setattr(execution_agent, "DockerExecutionService", DockerMock)
+    result = execution_agent.run_python_project(str(tmp_path))
+    assert result.startswith("Docker execution failed for main.py:")
+    assert "execution image unavailable" in result
+
+
+def test_execution_order_and_no_errors_contract_are_preserved(tmp_path, monkeypatch):
+    _write_repo(
+        tmp_path,
+        {
+            "main.py": "import utils.calculator\n",
+            "utils/__init__.py": "",
+            "utils/calculator.py": "from utils import helper\n",
+            "utils/helper.py": "value = 1\n",
+        },
+    )
+    calls = []
+
+    class DockerMock:
+        def execute_python_file(self, repo_path, python_file):
+            calls.append(python_file)
+            return _execution_result()
+
+    monkeypatch.setattr(execution_agent, "DockerExecutionService", DockerMock)
+    assert execution_agent.run_python_project(str(tmp_path)) == "No errors"
+    assert calls.index("utils/helper.py") < calls.index("utils/calculator.py")
+    assert calls.index("utils/calculator.py") < calls.index("main.py")
