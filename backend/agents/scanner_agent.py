@@ -1,6 +1,6 @@
 import os
-import subprocess
-import sys
+
+from services.docker_execution_service import DockerExecutionService
 
 
 def scan_repo(repo_path):
@@ -8,6 +8,7 @@ def scan_repo(repo_path):
     repo_path = os.path.abspath(repo_path)
 
     results = {}
+    docker_service = DockerExecutionService()
 
     ignore_dirs = [
         "__pycache__",
@@ -27,50 +28,23 @@ def scan_repo(repo_path):
 
             file_path = os.path.join(root, file)
 
-            # STEP 1 — Syntax check
+            # Docker execution covers parsing and runtime behavior in isolation.
             try:
+                relative_file = os.path.relpath(file_path, repo_path)
+                execution = docker_service.execute_python_file(repo_path, relative_file)
 
-                syntax_check = subprocess.run(
-                    [sys.executable, "-m", "py_compile", file_path],
-                    capture_output=True,
-                    text=True
-                )
-
-                if syntax_check.returncode != 0:
-
-                    results[file_path] = syntax_check.stderr
-                    continue
-
-            except Exception as e:
-
-                results[file_path] = str(e)
-                continue
-
-            # STEP 2 — Runtime check
-            try:
-
-                runtime_check = subprocess.run(
-                    [sys.executable, file_path],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    env={**os.environ, "PYTHONPATH": repo_path}
-                )
-
-                if runtime_check.returncode != 0:
-
-                    results[file_path] = runtime_check.stderr
-
-                else:
-
+                if execution.succeeded:
                     results[file_path] = "OK"
+                elif execution.timed_out:
+                    results[file_path] = execution.stderr or (
+                        f"TimeoutError: {relative_file} exceeded the Docker execution timeout"
+                    )
+                else:
+                    results[file_path] = execution.stderr or (
+                        f"Python execution failed with exit status {execution.return_code}"
+                    )
 
-            except subprocess.TimeoutExpired:
-
-                results[file_path] = "TimeoutError: program waiting for input or infinite loop"
-
-            except Exception as e:
-
-                results[file_path] = str(e)
+            except Exception as exc:
+                results[file_path] = f"Docker execution failed for {file_path}: {exc}"
 
     return results
